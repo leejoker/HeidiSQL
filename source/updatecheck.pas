@@ -6,8 +6,7 @@ interface
 
 uses
   SysUtils, Classes, Forms, StdCtrls, IniFiles, Controls, Graphics,
-  apphelpers, ExtCtrls, extra_controls, Dialogs,
-  Menus, Clipbrd, generic_types, DateUtils, Buttons;
+  apphelpers, extra_controls, generic_types, Buttons, IpHtml;
 
 type
 
@@ -15,40 +14,47 @@ type
 
   TfrmUpdateCheck = class(TExtForm)
     btnCancel: TButton;
-    groupRelease: TGroupBox;
-    LinkLabelRelease: TLabel;
+    HtmlRelease: TIpHtmlPanel;
     lblStatus: TLabel;
-    memoRelease: TMemo;
-    popupDownloadRelease: TPopupMenu;
-    CopydownloadURL1: TMenuItem;
     btnDonate: TBitBtn;
     procedure FormCreate(Sender: TObject);
-    procedure FormDestroy(Sender: TObject);
-    procedure LinkLabelReleaseLinkClick(Sender: TObject);
     procedure FormShow(Sender: TObject);
-    procedure CopydownloadURL1Click(Sender: TObject);
-  const
-    SLinkDownloadRelease= 'download-release';
-    SLinkInstructionsPortable = 'instructions-portable';
-    SLinkChangelog = 'changelog';
+    procedure HtmlReleaseHotClick(Sender: TObject);
   private
     { Private declarations }
+    FCheckFileRead: Boolean;
+    FUpdateAvailable: Boolean;
+    FReleaseVersion: String;
+    FReleaseDate: String;
+    FReleaseNote: String;
     procedure Status(txt: String);
-    function GetLinkUrl(Sender: TObject; LinkType: String): String;
+    function DownloadUrl: String;
+    function InfoUrl: String;
+    function FallbackHtml: String;
+    procedure LoadReleaseInfo;
   public
     { Public declarations }
     procedure ReadCheckFile;
+    property UpdateAvailable: Boolean read FUpdateAvailable;
   end;
 
 
 implementation
 
-uses main;
+uses main, dbconnection, StrUtils, fphttpclient;
 
 {$R *.lfm}
 
 {$I const.inc}
 
+
+function HtmlColor(Color: TColor): String;
+var
+  RGB: TColor;
+begin
+  RGB := ColorToRGB(Color);
+  Result := Format('#%.2x%.2x%.2x', [Red(RGB), Green(RGB), Blue(RGB)]);
+end;
 
 
 {**
@@ -56,12 +62,23 @@ uses main;
 }
 procedure TfrmUpdateCheck.FormCreate(Sender: TObject);
 begin
-  // Should be false by default. Callers can set this to True after Create()
   btnDonate.OnClick := MainForm.DonateClick;
   btnDonate.Visible := MainForm.HasDonated(False) = nbFalse;
   btnDonate.Caption := f_('Donate to the %s project', [APPNAME]);
-  Width := AppSettings.ReadInt(asUpdateCheckWindowWidth);
-  Height := AppSettings.ReadInt(asUpdateCheckWindowHeight);
+  HtmlRelease.DefaultTypeFace := Screen.SystemFont.Name;
+  if Screen.SystemFont.Size > 0 then
+    HtmlRelease.DefaultFontSize := Screen.SystemFont.Size
+  else
+    HtmlRelease.DefaultFontSize := 9;
+  HtmlRelease.BgColor := GetThemeColor(clWindow);
+  HtmlRelease.TextColor := GetThemeColor(clWindowText);
+  // Readable link color on dark and light background, same as on updatecheck-info.php
+  if ThemeIsDark then
+    HtmlRelease.LinkColor := $FFB46C
+  else
+    HtmlRelease.LinkColor := $C06000;
+  HtmlRelease.VLinkColor := HtmlRelease.LinkColor;
+  HtmlRelease.ALinkColor := HtmlRelease.LinkColor;
 end;
 
 {**
@@ -75,20 +92,19 @@ end;
 
 
 {**
-  Download check file
+  Download check file and release information
 }
 procedure TfrmUpdateCheck.FormShow(Sender: TObject);
 begin
   Caption := f_('Check for %s updates', [APPNAME]) + ' ...';
   Screen.Cursor := crHourglass;
   try
-    Status(_('Downloading check file')+' ...');
-    ReadCheckFile;
-    // Developer versions probably have "unknown" (0) as revision,
-    // which makes it impossible to compare the revisions.
-    if AppVerRevision = 0 then
-      Status(_('Error: Cannot determine current revision. Using a developer version?'))
-    else if groupRelease.Enabled then
+    // The automatic check on startup has already downloaded the file
+    if not FCheckFileRead then begin
+      Status(_('Downloading check file')+' ...');
+      ReadCheckFile;
+    end;
+    if FUpdateAvailable then
       Status(_('Updates available.'))
     else
       Status(f_('Your %s is up-to-date (no update available).', [APPNAME]));
@@ -97,6 +113,7 @@ begin
     on E:Exception do
       Status(E.Message);
   end;
+  LoadReleaseInfo;
   Screen.Cursor := crDefault;
   btnCancel.TrySetFocus;
 end;
@@ -106,107 +123,168 @@ end;
   Parse check file for updated version + release
 }
 procedure TfrmUpdateCheck.ReadCheckFile;
+
+  // Major and minor part of a version string like "12.22" or "12.22.1.0",
+  // combined into one comparable number
+  function MajorMinor(Version: String): Integer;
+  var
+    Parts: TStringList;
+  begin
+    Parts := Explode('.', Version);
+    Result := 0;
+    if Parts.Count > 0 then
+      Result := StrToIntDef(Parts[0], 0) * 10000;
+    if Parts.Count > 1 then
+      Result := Result + StrToIntDef(Parts[1], 0);
+    Parts.Free;
+  end;
+
 var
   CheckfileDownload: THttpDownLoad;
-  CheckFilename, TaskXmlFile: String;
+  CheckFilename: String;
   Ini: TIniFile;
-  ReleaseVersion, ReleasePackage: String;
-  Note: String;
-  Compiled: TDateTime;
 const
   INISECT_RELEASE = 'Release';
 begin
-  // Init GUI controls
-  memoRelease.Clear;
+  FUpdateAvailable := False;
+  FReleaseVersion := '';
+  FReleaseDate := '';
+  FReleaseNote := '';
 
   // Prepare download
   CheckfileDownload := THttpDownload.Create(Self);
   CheckfileDownload.TimeOut := 5;
-  CheckfileDownload.URL := APPDOMAIN+'updatecheck.php?r='+IntToStr(AppVerRevision)+'&bits='+IntToStr(GetExecutableBits)+'&os='+EncodeURLParam(GetOS.ToLower)+'&t='+EncodeURLParam(DateTimeToStr(Now));
+  CheckfileDownload.URL := APPDOMAIN+'updatecheck.php?r='+IntToStr(AppVerRevision)+'&bits='+IntToStr(GetExecutableBits)+'&os='+EncodeURLElement(GetOS.ToLower)+'&t='+EncodeURLElement(DateTimeToStr(Now));
   CheckFilename := GetTempDir + APPNAME + '_updatecheck.ini';
 
-  // Download the check file
-  CheckfileDownload.SendRequest(CheckFilename);
-  // Remember when we did the updatecheck to enable the automatic interval
-  AppSettings.WriteString(asUpdatecheckLastrun, DateTimeToStr(Now));
+  try
+    // Download the check file
+    CheckfileDownload.SendRequest(CheckFilename);
+    // Remember when we did the updatecheck to enable the automatic interval
+    AppSettings.WriteString(asUpdatecheckLastrun, DateTimeToStr(Now));
 
-  // Read [Release] section of check file
-  Ini := TIniFile.Create(CheckFilename);
-  if Ini.SectionExists(INISECT_RELEASE) then begin
-    ReleaseVersion := Ini.ReadString(INISECT_RELEASE, 'Version', 'unknown');
-    if AppSettings.PortableMode then
-      ReleasePackage := 'portable'
-    else
-      ReleasePackage := {$IFDEF WINDOWS} 'installer' {$ELSE} 'package' {$ENDIF};
-    memoRelease.Lines.Add(f_('Version %s (yours: %s)', [ReleaseVersion, AppVersion]));
-    memoRelease.Lines.Add(f_('Released: %s', [Ini.ReadString(INISECT_RELEASE, 'Date', '')]));
-    Note := Ini.ReadString(INISECT_RELEASE, 'Note', '');
-    if Note <> '' then
-      memoRelease.Lines.Add(_('Notes') + ': ' + Note);
-
-    LinkLabelRelease.Caption := f_('Download version %s (%s)', [ReleaseVersion, ReleasePackage]);
-
-    LinkLabelRelease.Font.Style := LinkLabelRelease.Font.Style + [fsUnderline];
-    memoRelease.Enabled := groupRelease.Enabled;
-    if not memoRelease.Enabled then
-      memoRelease.Font.Color := GetThemeColor(cl3DDkShadow)
-    else
-      memoRelease.Font.Color := GetThemeColor(clWindowText);
+    // Read [Release] section of check file
+    Ini := TIniFile.Create(CheckFilename);
+    if Ini.SectionExists(INISECT_RELEASE) then begin
+      FReleaseVersion := Ini.ReadString(INISECT_RELEASE, 'Version', 'unknown');
+      FReleaseDate := Ini.ReadString(INISECT_RELEASE, 'Date', '');
+      FReleaseNote := Ini.ReadString(INISECT_RELEASE, 'Note', '');
+      // Only major.minor counts, revisions are not compared
+      FUpdateAvailable := MajorMinor(FReleaseVersion) > MajorMinor(AppVersion);
+    end;
+    Ini.Free;
+  finally
+    if FileExists(CheckFilename) then
+      DeleteFile(CheckFilename);
+    FreeAndNil(CheckfileDownload);
   end;
-
-  if FileExists(CheckFilename) then
-    DeleteFile(CheckFilename);
-  FreeAndNil(CheckfileDownload);
+  FCheckFileRead := True;
 end;
 
 
 {**
-  Download release package via web browser
+  Load release information page into the HTML panel. Falls back to locally
+  generated HTML from the check file if the page cannot be loaded.
 }
-procedure TfrmUpdateCheck.LinkLabelReleaseLinkClick(Sender: TObject);
-begin
-  ShellExec(GetLinkUrl(LinkLabelRelease, SLinkDownloadRelease));
-end;
-
-
-procedure TfrmUpdateCheck.CopydownloadURL1Click(Sender: TObject);
-begin
-  Clipboard.TryAsText := GetLinkUrl(LinkLabelRelease, SLinkDownloadRelease);
-end;
-
-procedure TfrmUpdateCheck.FormDestroy(Sender: TObject);
-begin
-  AppSettings.WriteInt(asUpdateCheckWindowWidth, ScaleFormToDesign(Width));
-  AppSettings.WriteInt(asUpdateCheckWindowHeight, ScaleFormToDesign(Height));
-end;
-
-
-function TfrmUpdateCheck.GetLinkUrl(Sender: TObject; LinkType: String): String;
+procedure TfrmUpdateCheck.LoadReleaseInfo;
 var
-  DownloadParam, PlaceParam, OsParam: String;
+  InfoDownload: THttpDownload;
+  Html: String;
 begin
-  PlaceParam := 'place='+EncodeURLParam(TWinControl(Sender).Name);
-  OsParam := 'os='+EncodeURLParam(GetOS.ToLower);
-
-  if LinkType = SLinkDownloadRelease then begin
-    if AppSettings.PortableMode then begin
-      if GetExecutableBits = 64 then
-        DownloadParam := 'download=portable-64'
-      else
-        DownloadParam := 'download=portable';
-    end else begin
-      DownloadParam := 'download=installer';
+  Html := '';
+  InfoDownload := THttpDownload.Create(Self);
+  try
+    try
+      InfoDownload.TimeOut := 5;
+      InfoDownload.URL := InfoUrl;
+      Html := InfoDownload.Get(InfoDownload.URL);
+      if InfoDownload.ResponseStatusCode <> 200 then
+        raise Exception.CreateFmt(_('Got HTTP status %d from %s'), [InfoDownload.ResponseStatusCode, InfoDownload.URL]);
+    except
+      on E:Exception do begin
+        MainForm.LogSQL(E.Message, lcDebug);
+        Html := FallbackHtml;
+      end;
     end;
-    Result := 'download.php?'+DownloadParam+'&'+PlaceParam+'&'+OsParam;
-  end
+  finally
+    InfoDownload.Free;
+  end;
+  HtmlRelease.SetHtmlFromStr(Html);
+end;
 
-  else if LinkType = SLinkChangelog then
-    Result := 'changes-lazarus'
 
-  else
-    Result := '';
+function TfrmUpdateCheck.InfoUrl: String;
+var
+  Lang: String;
+begin
+  Lang := AppSettings.ReadString(asAppLanguage);
+  if Lang = '' then
+    Lang := SysLanguage;
+  Result := APPDOMAIN + 'updatecheck-info.php' +
+    '?v=' + EncodeURLElement(AppVersion) +
+    '&os=' + EncodeURLElement(GetOS.ToLower) +
+    '&bits=' + IntToStr(GetExecutableBits) +
+    '&portable=' + IfThen(AppSettings.PortableMode, '1', '0') +
+    '&lang=' + EncodeURLElement(Lang) +
+    '&dark=' + IfThen(ThemeIsDark, '1', '0');
+end;
 
-  Result := APPDOMAIN + Result;
+
+{**
+  Release information from the check file, used while the info page is not reachable
+}
+function TfrmUpdateCheck.FallbackHtml: String;
+var
+  ReleasePackage: String;
+begin
+  Result := '<html><body bgcolor="' + HtmlColor(GetThemeColor(clWindow)) + '"'+
+    ' text="' + HtmlColor(GetThemeColor(clWindowText)) + '"' +
+    ' link="' + HtmlColor(HtmlRelease.LinkColor) + '"' +
+    ' vlink="' + HtmlColor(HtmlRelease.LinkColor) + '"' +
+    ' alink="' + HtmlColor(HtmlRelease.LinkColor) + '">';
+  if FReleaseVersion <> '' then begin
+    if AppSettings.PortableMode then
+      ReleasePackage := 'portable'
+    else
+      ReleasePackage := {$IFDEF WINDOWS} 'installer' {$ELSE} 'package' {$ENDIF};
+    Result := Result +
+      '<p><b>' + HTMLSpecialChars(f_('Version %s (yours: %s)', [FReleaseVersion, AppVersion])) + '</b><br>' +
+      HTMLSpecialChars(f_('Released: %s', [FReleaseDate])) + '</p>';
+    if FReleaseNote <> '' then
+      Result := Result + '<p>' + HTMLSpecialChars(_('Notes') + ': ' + FReleaseNote) + '</p>';
+    Result := Result + '<p><a href="' + DownloadUrl + '">' +
+      HTMLSpecialChars(f_('Download version %s (%s)', [FReleaseVersion, ReleasePackage])) + '</a></p>';
+  end;
+  Result := Result + '</body></html>';
+end;
+
+
+{**
+  Open clicked links in the system's web browser
+}
+procedure TfrmUpdateCheck.HtmlReleaseHotClick(Sender: TObject);
+begin
+  // Decode &amp; in case IPro passes the href attribute undecoded
+  if HtmlRelease.HotURL <> '' then
+    ShellExec(StringReplace(HtmlRelease.HotURL, '&amp;', '&', [rfReplaceAll]));
+end;
+
+
+function TfrmUpdateCheck.DownloadUrl: String;
+var
+  DownloadParam: String;
+begin
+  if AppSettings.PortableMode then begin
+    if GetExecutableBits = 64 then
+      DownloadParam := 'download=portable-64'
+    else
+      DownloadParam := 'download=portable';
+  end else begin
+    DownloadParam := 'download=installer';
+  end;
+  Result := APPDOMAIN + 'download.php?' + DownloadParam +
+    '&place=' + EncodeURLElement(HtmlRelease.Name) +
+    '&os=' + EncodeURLElement(GetOS.ToLower);
 end;
 
 

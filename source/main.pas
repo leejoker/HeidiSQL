@@ -2386,7 +2386,7 @@ begin
       try
         frm.ReadCheckFile;
         // Show the dialog if release is available
-        if frm.LinkLabelRelease.Enabled then
+        if frm.UpdateAvailable then
           frm.ShowModal;
       except
         on E:Exception do
@@ -2418,7 +2418,7 @@ begin
       StatsCall := THttpDownload.Create(Self);
       StatsURL := APPDOMAIN + 'savestats.php?c=' + IntToStr(AppVerRevision) +
         '&bits=' + IntToStr(GetExecutableBits) +
-        '&env=' + EncodeURLParam(Environment) +
+        '&env=' + EncodeURLElement(Environment) +
         '&winver=';
       // Enumerate actively used server versions
       for i:=0 to SessionPaths.Count-1 do begin
@@ -3368,7 +3368,7 @@ begin
     ErrorDialog(f_('Could not determine parent form of this %s', [Sender.ClassName]))
   else begin
     place := LowerCase(Dialog.UnitName);
-    ShellExec(APPDOMAIN + 'donatebutton.php?place=' + EncodeURLParam(place));
+    ShellExec(APPDOMAIN + 'donatebutton.php?place=' + EncodeURLElement(place));
   end;
 end;
 
@@ -16253,7 +16253,7 @@ begin
       rx := TRegExpr.Create;
       CheckWebpage := THttpDownload.Create(MainForm);
       try
-        CheckResult := CheckWebpage.Get(APPDOMAIN + 'hasdonated.php?email='+EncodeURLParam(Email));
+        CheckResult := CheckWebpage.Get(APPDOMAIN + 'hasdonated.php?email='+EncodeURLElement(Email));
         LogSQL('HTTP response: "'+CheckResult+'"', lcDebug);
         rx.Expression := '^\d';
         if rx.Exec(CheckResult) then begin

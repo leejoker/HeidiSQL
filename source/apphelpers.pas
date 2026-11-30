@@ -229,7 +229,7 @@ type
     asCSVImportSeparator, asCSVImportEncloser, asCSVImportTerminator, asCSVImportFieldEscaper, asCSVImportWindowWidth, asCSVImportWindowHeight,
     asCSVImportFilename, asCSVImportFieldsEnclosedOptionally, asCSVImportIgnoreLines, asCSVImportLowPriority, asCSVImportLocalNumbers,
     asCSVImportDuplicateHandling, asCSVImportParseMethod, asCSVKeepDialogOpen,
-    asUpdatecheck, asUpdatecheckBuilds, asUpdatecheckInterval, asUpdatecheckLastrun, asUpdateCheckWindowWidth, asUpdateCheckWindowHeight,
+    asUpdatecheck, asUpdatecheckInterval, asUpdatecheckLastrun,
     asTableToolsWindowWidth, asTableToolsWindowHeight, asTableToolsTreeWidth,
     asTableToolsFindTextTab, asTableToolsFindText, asTableToolsFindSQL, asTableToolsDatatype, asTableToolsFindCaseSensitive, asTableToolsFindMatchType, asFileImportWindowWidth, asFileImportWindowHeight,
     asEditVarWindowWidth, asEditVarWindowHeight, asUsermanagerWindowWidth, asUsermanagerWindowHeight, asUsermanagerListWidth,
@@ -369,7 +369,6 @@ type
   function encrypt(str: String): String;
   function decrypt(str: String): String;
   function HTMLSpecialChars(str: String): String;
-  function EncodeURLParam(const Value: String): String;
   procedure StreamWrite(S: TStream; Text: String = '');
   // Play the system sound for the given MB_ICON* constant (from LCLType) on Windows,
   // like Delphi's MessageBeep. Plain beep on other platforms.
@@ -758,23 +757,6 @@ begin
   result := StringReplace(str, '&', '&amp;', [rfReplaceAll]);
   result := StringReplace(result, '<', '&lt;', [rfReplaceAll]);
   result := StringReplace(result, '>', '&gt;', [rfReplaceAll]);
-end;
-
-
-function EncodeURLParam(const Value: String): String;
-var
-  c: Char;
-const
-  UnsafeChars: String = '*<>#%"{}|\^[]`?&+;';
-begin
-  // Encode critical chars in url parameter
-  Result := '';
-  for c in Value do begin
-    if (Pos(c, UnsafeChars)>0) or (Ord(c) < 33) or (Ord(c) > 128) then
-      Result := Result + '%'+IntToHex(Ord(c), 2)
-    else
-      Result := Result + c;
-  end;
 end;
 
 
@@ -2519,7 +2501,7 @@ begin
       Dialog.MainIcon := tdiError;
       {$IFDEF WINDOWS}
       WebSearchUrl := AppSettings.ReadString(asWebSearchBaseUrl);
-      WebSearchUrl := StringReplace(WebSearchUrl, '%query', EncodeURLParam(Copy(Msg, 1, 1000)), []);
+      WebSearchUrl := StringReplace(WebSearchUrl, '%query', EncodeURLElement(Copy(Msg, 1, 1000)), []);
       rx := TRegExpr.Create;
       rx.Expression := 'https?://(www\.)?([^/]+)/';
       if rx.Exec(WebSearchUrl) then
@@ -3026,7 +3008,7 @@ begin
     Place := 'unhandled-'+Sender.ClassName;
   if not Anchor.IsEmpty then
     Anchor := '#'+Anchor;
-  ShellExec(APPDOMAIN+'help.php?place='+EncodeURLParam(Place)+Anchor);
+  ShellExec(APPDOMAIN+'help.php?place='+EncodeURLElement(Place)+Anchor);
 end;
 
 function IsPortFree(APort: Word; const AIP: string = '127.0.0.1'): Boolean;
@@ -4300,12 +4282,9 @@ begin
   InitSetting(asCSVImportDuplicateHandling,       'CSVImportDuplicateHandling',            2);
   InitSetting(asCSVImportParseMethod,             'CSVImportParseMethod',                  0);
   InitSetting(asCSVKeepDialogOpen,                'CSVKeepDialogOpen',                     0, False);
-  InitSetting(asUpdatecheck,                      'Updatecheck',                           0, False);
-  // Removed: InitSetting(asUpdatecheckBuilds,                'UpdatecheckBuilds',                     0, False);
+  InitSetting(asUpdatecheck,                      'Updatecheck',                           0, True);
   InitSetting(asUpdatecheckInterval,              'UpdatecheckInterval',                   3);
   InitSetting(asUpdatecheckLastrun,               'UpdatecheckLastrun',                    0, False, DateToStr(DateTimeNever));
-  InitSetting(asUpdateCheckWindowWidth,           'UpdateCheckWindowWidth',                400);
-  InitSetting(asUpdateCheckWindowHeight,          'UpdateCheckWindowHeight',               460);
   InitSetting(asTableToolsWindowWidth,            'TableTools_WindowWidth',                800);
   InitSetting(asTableToolsWindowHeight,           'TableTools_WindowHeight',               420);
   InitSetting(asTableToolsTreeWidth,              'TableTools_TreeWidth',                  300);
@@ -4345,7 +4324,7 @@ begin
   InitSetting(asConnectCount,                     'ConnectCount',                          0, False, '', True);
   InitSetting(asRefusedCount,                     'RefusedCount',                          0, False, '', True);
   InitSetting(asSessionCreated,                   'SessionCreated',                        0, False, '', True);
-  InitSetting(asDoUsageStatistics,                'DoUsageStatistics',                     0, False);
+  InitSetting(asDoUsageStatistics,                'DoUsageStatistics',                     0, True);
   InitSetting(asLastUsageStatisticCall,           'LastUsageStatisticCall',                0, False, DateToStr(DateTimeNever));
   InitSetting(asWheelZoom,                        'WheelZoom',                             0, True);
   InitSetting(asDisplayBars,                      'DisplayBars',                           0, true);
