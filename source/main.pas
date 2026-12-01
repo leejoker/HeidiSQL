@@ -6630,7 +6630,7 @@ begin
 
     // Append WHERE clause, and gracefully allow superfluous WHERE from user input
     // Also, don't add a "WHERE ..." when the filter contains comments only
-    if Length(Trim(TSQLBatch.GetSQLWithoutComments(SynMemoFilter.Text))) > 0 then begin
+    if Length(Trim(TSQLBatch.GetSQLWithoutComments(SynMemoFilter.Text, DBObj.Connection.Parameters.NetTypeGroup))) > 0 then begin
       rx := TRegExpr.Create;
       rx.ModifierI := True;
       rx.Expression := '^\s*WHERE\s+';
@@ -7308,7 +7308,7 @@ begin
   actCodeFoldingFoldSelection.Enabled := HasSelection;
   if InQueryTab then begin
     if HasConnection and (Conn.Parameters.SessionColor <> clNone) then begin
-      Tab.Memo.Gutter.Color := Conn.Parameters.SessionColor;
+      Tab.Memo.Gutter.Color := ReadableBackgroundColor(Conn.Parameters.SessionColor);
     end
     else begin
       {$IFDEF DARWIN}
@@ -10872,6 +10872,7 @@ var
   TableLevelObj: TDBObject;
   MainTabToActivate: TTabSheet;
   EnteringSession: Boolean;
+  SessionNode: PVirtualNode;
   {$IF LCL_FULLVERSION >= 5000000}
   HighlighterDialect: TSQLDialect;
   FuncName: String;
@@ -10908,12 +10909,17 @@ begin
         FActiveDbObj.Connection.Database := '';
       end;
       lntDb, lntGroup: begin
-        // Selecting a database can cause an SQL error if the db was deleted from outside. Select previous node in that case.
+        // Selecting a database can cause an SQL error if the db was deleted from outside. Select session node in that case.
         try
           FActiveDbObj.Connection.Database := FActiveDbObj.Database;
         except on E:EDbError do begin
             ErrorDialog(E.Message);
-            SelectNode(DBtree, TreeClickHistoryPrevious);
+            // Go to the session node. The last history entry is this very node, and
+            // SelectNode on the focused node calls this event again, endlessly.
+            SessionNode := Node;
+            while Sender.GetNodeLevel(SessionNode) > 0 do
+              SessionNode := SessionNode.Parent;
+            SelectNode(DBtree, SessionNode);
             Exit;
           end;
         end;
@@ -10926,7 +10932,12 @@ begin
           FActiveDbObj.Connection.Database := FActiveDbObj.Database;
         except on E:EDbError do begin
             ErrorDialog(E.Message);
-            SelectNode(DBtree, TreeClickHistoryPrevious);
+            // Go to the session node. The last history entry is this very node, and
+            // SelectNode on the focused node calls this event again, endlessly.
+            SessionNode := Node;
+            while Sender.GetNodeLevel(SessionNode) > 0 do
+              SessionNode := SessionNode.Parent;
+            SelectNode(DBtree, SessionNode);
             Exit;
           end;
         end;
@@ -12526,7 +12537,7 @@ begin
 
   if ResultCol < 0 then begin
     if r.Connection.Parameters.SessionColor <> AppSettings.GetDefaultInt(asTreeBackground) then
-      TargetCanvas.Brush.Color := r.Connection.Parameters.SessionColor
+      TargetCanvas.Brush.Color := ReadableBackgroundColor(r.Connection.Parameters.SessionColor)
     else
       TargetCanvas.Brush.Color := clBtnFace;
     TargetCanvas.FillRect(CellRect);
@@ -15022,7 +15033,7 @@ begin
   if CellPaintMode=cpmPaint then try
     DBObj := Sender.GetNodeData(Node);
     if DbObj.Connection.Parameters.SessionColor <> AppSettings.GetDefaultInt(asTreeBackground) then begin
-      TargetCanvas.Brush.Color := DbObj.Connection.Parameters.SessionColor;
+      TargetCanvas.Brush.Color := ReadableBackgroundColor(DbObj.Connection.Parameters.SessionColor);
       TargetCanvas.FillRect(CellRect);
     end;
     if (Column=1) and (DBObj.NodeType in [lntTable..lntEvent]) and DBObj.Connection.DbObjectsCached(DBObj.Database) then begin

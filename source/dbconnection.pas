@@ -4975,7 +4975,7 @@ begin
   FLastRawResults.Clear;
   // Comment-only statements, e.g. MySQL's /*!40101 SET ... */ sent by the SQL export:
   // Oracle and Snowflake reject them as empty statements, other servers ignore them.
-  if TSQLBatch.GetSQLWithoutComments(SQL).Trim.IsEmpty then
+  if TSQLBatch.GetSQLWithoutComments(SQL, FParameters.NetTypeGroup).Trim.IsEmpty then
     Exit;
   QueryResult := nil;
   try
@@ -4994,7 +4994,7 @@ begin
     ColCount := OdbcPreparedColumnCount(TSQLQueryAccess(QueryResult).Cursor);
     // Snowflake describes DML with a result column like "number of rows updated", which
     // would take the SELECT path and lose the affected rows from SQLRowCount
-    if (ColCount > 0) and ExecRegExprI('^\s*(INSERT|UPDATE|DELETE|MERGE)\b', TSQLBatch.GetSQLWithoutComments(SQL)) then
+    if (ColCount > 0) and ExecRegExprI('^\s*(INSERT|UPDATE|DELETE|MERGE)\b', TSQLBatch.GetSQLWithoutComments(SQL, FParameters.NetTypeGroup)) then
       ColCount := 0;
     SetRunningStmt(OdbcCursorStmt(TSQLQueryAccess(QueryResult).Cursor));
     if (ColCount > 0) or FOpenAllStatements then begin
@@ -10910,7 +10910,7 @@ begin
     if (CreateCode[i] = '(') and (not InLiteral) then
       Inc(ParenthesesCount);
   end;
-  Params := TSQLBatch.GetSQLWithoutComments(Params);
+  Params := TSQLBatch.GetSQLWithoutComments(Params, FParameters.NetTypeGroup);
 
   // Extract parameters from left part
   rx.Expression := '(^|,)\s*((IN|OUT|INOUT)\s+)?(\S+)\s+([^\s,\(]+(\([^\)]*\))?[^,]*)';
@@ -12049,9 +12049,8 @@ function TMySQLQuery.Col(Column: Integer; IgnoreErrors: Boolean=False): String;
 var
   AnsiStr: AnsiString;
   BitString: String;
-  NumBit: Integer;
+  NumBit, i: Integer;
   ByteVal: Byte;
-  c: Char;
   Field: PMYSQL_FIELD;
 begin
   Result := '';
@@ -12066,25 +12065,24 @@ begin
         Result := String(AnsiStr)
       else
         Result := Connection.DecodeAPIString(AnsiStr);
-      // Create string bitmask for BIT fields
+      // Create string bitmask for BIT fields. The server sends ceil(M/8) raw bytes,
+      // most significant byte first. Use the raw bytes, not the decoded string.
       if Datatype(Column).Index = dbdtBit then begin
         Field := FConnection.Lib.mysql_fetch_field_direct(FCurrentResults, column);
-        // FConnection.Log(lcInfo, Field.name+':  def: '+field.def+'  length: '+inttostr(field.length)+'  max_length: '+inttostr(field.max_length)+'  decimals: '+inttostr(field.decimals));
         BitString := '';
-        for c in Result do begin
-          ByteVal := Byte(c);
-          for NumBit:=0 to 7 do begin
+        for i:=1 to Length(AnsiStr) do begin
+          ByteVal := Byte(AnsiStr[i]);
+          for NumBit:=7 downto 0 do begin
             if (ByteVal shr NumBit and $1) = $1 then
               BitString := BitString + '1'
             else
               BitString := BitString + '0';
-            if Length(BitString) >= Field.length then
-              break;
           end;
-          if Length(BitString) >= Field.length then
-            break;
         end;
-        Result := ReverseString(BitString);
+        // Keep the rightmost M bits
+        if (Field.length > 0) and (Length(BitString) > Integer(Field.length)) then
+          BitString := Copy(BitString, Length(BitString) - Integer(Field.length) + 1, Field.length);
+        Result := BitString;
       end;
 
     end;
