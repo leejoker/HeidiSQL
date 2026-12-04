@@ -679,6 +679,10 @@ type
       FLib: TMySQLLib;
       FLastRawResults: TMySQLRawResults;
       FStatementNum: Cardinal;
+      FLocalInfileFiles: TStringDynArray; // Files allowed for LOAD DATA LOCAL INFILE in the running query
+      FLocalInfileStream: TFileStream;
+      FLocalInfileError: String;
+      procedure SetLocalInfileFiles(const SQL: String);
       procedure SetActive(Value: Boolean); override;
       procedure SetOption(Option: Integer; Arg: Pointer);
       procedure DoBeforeConnect; override;
@@ -2939,6 +2943,90 @@ begin
 end;
 
 
+{ Handler for LOAD DATA LOCAL INFILE requests. A server can request any client file in
+  reply to any query, so we only serve files named in a LOAD DATA LOCAL statement of the
+  running query. The library passes the connection as Info to all callbacks. }
+
+const
+  CR_UNKNOWN_ERROR = 2000;
+
+function MySQLLocalInfileInit(var Info: Pointer; Filename: PAnsiChar; UserData: Pointer): Integer; cdecl;
+var
+  Conn: TMySQLConnection;
+  RequestedName: String;
+begin
+  Conn := TMySQLConnection(UserData);
+  Info := Conn;
+  Result := 1;
+  try
+    RequestedName := Conn.DecodeAPIString(Filename);
+    if IndexStr(RequestedName, Conn.FLocalInfileFiles) = -1 then
+      Conn.FLocalInfileError := f_('Server requested local file "%s", which is not named in a %s statement of the current query. Request denied.',
+        [RequestedName, 'LOAD DATA LOCAL INFILE'])
+    else begin
+      Conn.FLocalInfileStream := TFileStream.Create(RequestedName, fmOpenRead or fmShareDenyWrite);
+      Result := 0;
+    end;
+  except
+    on E: Exception do
+      Conn.FLocalInfileError := E.Message;
+  end;
+end;
+
+function MySQLLocalInfileRead(Info: Pointer; Buf: PAnsiChar; BufLen: Cardinal): Integer; cdecl;
+begin
+  try
+    Result := TMySQLConnection(Info).FLocalInfileStream.Read(Buf^, BufLen);
+  except
+    on E: Exception do begin
+      TMySQLConnection(Info).FLocalInfileError := E.Message;
+      Result := -1;
+    end;
+  end;
+end;
+
+procedure MySQLLocalInfileEnd(Info: Pointer); cdecl;
+begin
+  FreeAndNil(TMySQLConnection(Info).FLocalInfileStream);
+end;
+
+function MySQLLocalInfileError(Info: Pointer; ErrorMsg: PAnsiChar; ErrorMsgLen: Cardinal): Integer; cdecl;
+begin
+  // Mostly overwritten by the server's next reply, so Query and GetLastErrorMsg use FLocalInfileError
+  StrPLCopy(ErrorMsg, UTF8Encode(TMySQLConnection(Info).FLocalInfileError), ErrorMsgLen-1);
+  Result := CR_UNKNOWN_ERROR;
+end;
+
+
+procedure TMySQLConnection.SetLocalInfileFiles(const SQL: String);
+var
+  rx: TRegExpr;
+  Literal: String;
+  i: Integer;
+begin
+  // Remember which files the server may request while this query runs
+  FLocalInfileFiles := [];
+  FLocalInfileError := '';
+  // Quick check for INFILE. ContainsText would create an uppercase copy of the possibly huge SQL.
+  i := 3;
+  while (i <= Length(SQL)-3) and not (((SQL[i] = 'F') or (SQL[i] = 'f')) and (StrLIComp(PChar(SQL)+i-3, 'INFILE', 6) = 0)) do
+    Inc(i);
+  if i > Length(SQL)-3 then
+    Exit;
+  rx := TRegExpr.Create;
+  rx.ModifierI := True;
+  rx.Expression := '\bLOAD\s+(DATA|XML)\s+((LOW_PRIORITY|CONCURRENT)\s+)?LOCAL\s+INFILE\s+'+
+    '(''([^''\\]|\\.|'''')*''|"([^"\\]|\\.|"")*")';
+  if rx.Exec(SQL) then repeat
+    Literal := Copy(rx.Match[4], 2, Length(rx.Match[4])-2);
+    Literal := StringReplace(Literal, rx.Match[4][1]+rx.Match[4][1], rx.Match[4][1], [rfReplaceAll]);
+    // Server may run with or without NO_BACKSLASH_ESCAPES, so accept both readings
+    FLocalInfileFiles := FLocalInfileFiles + [Literal, ReplaceRegExpr('\\(.)', Literal, '$1', True)];
+  until not rx.ExecNext;
+  rx.Free;
+end;
+
+
 {**
   (Dis-)Connect to/from server
 }
@@ -3049,8 +3137,7 @@ begin
     end;
 
     // Gather client options
-    ClientFlags := CLIENT_LOCAL_FILES
-      or CLIENT_INTERACTIVE
+    ClientFlags := CLIENT_INTERACTIVE
       or CLIENT_PROTOCOL_41
       or CLIENT_MULTI_STATEMENTS
       or CLIENT_CAN_HANDLE_EXPIRED_PASSWORDS
@@ -3074,8 +3161,17 @@ begin
     if Assigned(FLib.mysql_optionsv) then
       FLib.mysql_optionsv(FHandle, FLib.MYSQL_OPT_CONNECT_ATTR_ADD, 'program_name', PAnsiChar(UTF8Encode(AppClientName)));
 
-    // Seems to be still required on some systems, for importing CSV files
-    SetOption(FLib.MYSQL_OPT_LOCAL_INFILE, @(FLib.MYBOOL_TRUE));
+    // LOAD DATA LOCAL INFILE for CSV import and user queries, only with our restricting handler
+    SetLocalInfileFiles('');
+    if Assigned(FLib.mysql_set_local_infile_handler) then begin
+      FLib.mysql_set_local_infile_handler(FHandle,
+        MySQLLocalInfileInit, MySQLLocalInfileRead, MySQLLocalInfileEnd, MySQLLocalInfileError,
+        Pointer(Self));
+      ClientFlags := ClientFlags or CLIENT_LOCAL_FILES;
+      SetOption(FLib.MYSQL_OPT_LOCAL_INFILE, @(FLib.MYBOOL_TRUE));
+    end else begin
+      SetOption(FLib.MYSQL_OPT_LOCAL_INFILE, @(FLib.MYBOOL_FALSE));
+    end;
 
     // Ensure we have some connection timeout
     SetOption(FLib.MYSQL_OPT_CONNECT_TIMEOUT, @(FParameters.QueryTimeout));
@@ -4650,6 +4746,7 @@ begin
     NativeSQL := UTF8Encode(SQL)
   else
     NativeSQL := UTF8ToCP1252(SQL);
+  SetLocalInfileFiles(SQL);
   TimerStart := GetTickCount64;
   SetLength(FLastRawResults, 0);
   FStatementNum := 1;
@@ -4711,6 +4808,15 @@ begin
         Log(lcError, GetLastErrorMsg);
         raise EDbError.Create(GetLastErrorMsg);
       end;
+    end;
+
+    if FLocalInfileError <> '' then begin
+      // Server requested a file we refused, but did not report an error itself
+      for QueryResult in FLastRawResults do
+        FLib.mysql_free_result(QueryResult);
+      SetLength(FLastRawResults, 0);
+      Log(lcError, GetLastErrorMsg);
+      raise EDbError.Create(GetLastErrorMsg);
     end;
 
   end;
@@ -6315,6 +6421,9 @@ begin
   Additional := '';
 
   Msg := DecodeAPIString(FLib.mysql_error(FHandle));
+  // Our refusal of a file request is more relevant than the server's reply to it
+  if FLocalInfileError <> '' then
+    Msg := FLocalInfileError;
 
   // Find "(errno: 123)" in message and add more meaningful message from perror.exe
   rx := TRegExpr.Create;
@@ -9324,9 +9433,9 @@ begin
     TempList := TDBObjectList.Create(TDBObjectComparer.Create, False);
     FetchDbObjects(db, TempList);
     // Find youngest last update
-    {for i:=0 to TempList.Count-1 do begin
-      TempList.FLastUpdate := Max(TempList.FLastUpdate, max(TempList[i].Updated, TempList[i].Created));
-    end;}
+    for i:=0 to TempList.Count-1 do begin
+      TempList.FLastUpdate := Max(TempList.FLastUpdate, Max(TempList[i].Updated, TempList[i].Created));
+    end;
     // Sort list like it get sorted in AnyGridCompareNodes
     TempList.Sort;
 
