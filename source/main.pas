@@ -967,7 +967,6 @@ type
     // Wrap around items on top and at the end of the list
     procedure SynCompletionProposalFormKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure PageControlMainChange(Sender: TObject);
-    procedure PageControlMainChanging(Sender: TObject; var AllowChange: Boolean);
     procedure PageControlHostChange(Sender: TObject);
     procedure ValidateControls(Sender: TObject);
     procedure ValidateQueryControls(Sender: TObject);
@@ -4490,7 +4489,7 @@ begin
   PopupFileList := TStringList.Create;
   FilesizeSum := 0;
   for i:=0 to Filenames.Count-1 do begin
-    FileSize := _GetFileSize(Filenames[i]);
+    FileSize := FileUtil.FileSize(Filenames[i]);
     Inc(FilesizeSum, Filesize);
     PopupFileList.Add(ExtractFilename(Filenames[i]) + ' (' + FormatByteNumber(FileSize) + ')');
     DoRunFiles := DoRunFiles or (FileSize > RunFileSize);
@@ -4609,7 +4608,7 @@ begin
 
   try
     // Start file operations
-    Filesize := _GetFileSize(FileName);
+    Filesize := FileUtil.FileSize(FileName);
 
     OpenTextfile(FileName, Stream, Encoding);
     while Stream.Position < Stream.Size do begin
@@ -6972,18 +6971,6 @@ begin
 end;
 
 
-procedure TMainForm.PageControlMainChanging(Sender: TObject; var AllowChange: Boolean);
-begin
-  // Leave editing mode on tab changes so the editor does not stay somewhere
-  {if (ActiveGridEditor <> nil)
-    and Assigned(ActiveGridEditor.Tree)
-    and ActiveGridEditor.Tree.IsEditing then begin
-    LogSQL('Cancelling tree edit mode on '+ActiveGridEditor.Tree.Name, lcDebug);
-    ActiveGridEditor.Tree.CancelEditNode;
-  end;}
-end;
-
-
 procedure TMainForm.PageControlHostChange(Sender: TObject);
 var
   tab: TTabSheet;
@@ -7396,7 +7383,6 @@ begin
     end;
   end;
   rx.Free;
-  //Proposal.Editor.UndoList.AddGroupBreak;
   // Hide hint text added in .OnChange event
   ShowStatusMsg('', 0);
 end;
@@ -8242,7 +8228,6 @@ begin
   end;
 
   if Filter <> '' then begin
-    //SynMemoFilter.UndoList.AddGroupBreak;
     SynMemoFilter.SelectAll;
     if ShiftKeyPressed
       and (Pos(Filter, SynMemoFilter.Text.Trim) = 0) and (Pos(SynMemoFilter.Text.Trim, Filter) = 0)
@@ -8364,7 +8349,6 @@ var
   History: TQueryHistory;
 begin
   // dropping a tree node or listbox item into the query-memo
-  //QueryTabs.ActiveMemo.UndoList.AddGroupBreak;
   src := Source as TControl;
   Text := '';
   // Adds database.[table.] prefix
@@ -8425,7 +8409,6 @@ begin
 
   if Text <> '' then begin
     QueryTabs.ActiveMemo.SelText := Text;
-    //QueryTabs.ActiveMemo.UndoList.AddGroupBreak;
     // Requires to set focus, as doubleclick actions also call this procedure
     QueryTabs.ActiveMemo.TrySetFocus;
   end;
@@ -9536,9 +9519,7 @@ begin
   Conn := ActiveConnection;
   f := Conn.SQLFunctions[TControl(Sender).tag].Name
     + Conn.SQLFunctions[TControl(Sender).tag].Declaration;
-  //sm.UndoList.AddGroupBreak;
   sm.SelText := f;
-  //sm.UndoList.AddGroupBreak;
   if not SynMemoFilter.Focused then
     ValidateQueryControls(Sender);
 end;
@@ -11665,7 +11646,6 @@ begin
     Clause := Clause + Line;
 
   end;
-  //SynMemoFilter.UndoList.AddGroupBreak;
   SynMemoFilter.SelectAll;
   SynMemoFilter.SelText := Clause;
 end;
@@ -13552,7 +13532,6 @@ begin
   Path := AppSettings.AppendDelimiter(GetRegKeyTable) + REGKEY_RECENTFILTERS;
   if AppSettings.SessionPathExists(Path) then begin
     AppSettings.SessionPath := Path;
-    //SynMemoFilter.UndoList.AddGroupBreak;
     SynMemoFilter.BeginUpdate;
     SynMemoFilter.SelectAll;
     SynMemoFilter.SelText := AppSettings.ReadString(asRecentFilter, IntToStr(key));
@@ -14735,11 +14714,6 @@ begin
     // IntegerStyle gathers all font styles (bold, italic, ...) in one number
     Attri.IntegerStyle := AppColorSchemes.First.SynSqlSyn.Attribute[i].IntegerStyle;
   end;
-  // Completion proposal
-  {if AppSettings.ReadBool(asCompletionProposalSearchOnMid) then
-    SynCompletionProposal.Options := SynCompletionProposal.Options + [scoLimitToMatchedTextAnywhere]
-  else
-    SynCompletionProposal.Options := SynCompletionProposal.Options - [scoLimitToMatchedTextAnywhere];}
 end;
 
 
@@ -14863,12 +14837,10 @@ begin
     end;
     if Done then begin
       Screen.Cursor := crHourglass;
-      //m.UndoList.AddGroupBreak;
       m.SelText := frmReformatter.OutputCode;
       m.SelStart := CursorPosStart;
       if CursorPosEnd > CursorPosStart then
         m.SelEnd := CursorPosStart + Length(frmReformatter.OutputCode);
-      //m.UndoList.AddGroupBreak;
       Screen.Cursor := crDefault;
     end;
     frmReformatter.Free;
@@ -14971,7 +14943,6 @@ begin
     sql := '';
   end;
 
-  //QueryTabs.ActiveMemo.UndoList.AddGroupBreak;
   QueryTabs.ActiveMemo.SelText := sql;
 end;
 
@@ -16130,7 +16101,6 @@ var
 begin
   // Un/comment selected SQL
   Editor := ActiveSynMemo(False);
-  //Editor.UndoList.AddGroupBreak;
   rx := TRegExpr.Create;
   rx.Expression := '^(\s*)(\-\- |#)?(.*)$';
   if not Editor.SelAvail then begin
@@ -16428,7 +16398,7 @@ begin
   // so we have to do it by replacing the SelText property
   Result := False;
   Screen.Cursor := crHourGlass;
-  Filesize := _GetFileSize(Filepath);
+  Filesize := FileUtil.FileSize(Filepath);
   LoadSuccess := False;
   MainForm.LogSQL(f_('Loading file "%s" (%s) into query tab #%d', [Filepath, FormatByteNumber(Filesize), Number]), lcInfo);
   try
@@ -16442,7 +16412,6 @@ begin
   if LoadSuccess then begin
     if Pos(AppSettings.DirnameSnippets, Filepath) = 0 then
       MainForm.AddOrRemoveFromQueryLoadHistory(Filepath, True, True);
-    //Memo.UndoList.AddGroupBreak;
     LineBreaks := ScanLineBreaks(Content);
     if ReplaceContent then begin
       Memo.Clear;
