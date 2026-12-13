@@ -1454,7 +1454,13 @@ type
     procedure SessionConnect(Sender: TObject);
     function InitConnection(Params: TConnectionParameters; ActivateMe: Boolean; var Connection: TDBConnection): Boolean;
     procedure ConnectionsNotify(Sender: TObject; {$IF FPC_FULLVERSION<30203}constref{$ELSE}const{$ENDIF} Item: TDBConnection; Action: TCollectionNotification);
+    // Data grid or active query result grid, nil if main form is not active
     function ActiveGrid: TLazVirtualStringTree;
+    // Main list or grid of the current tab, the one editFilterVT applies to
+    function TabMainTree: TLazVirtualStringTree;
+    // Target of copy/print actions: context menu owner, focused tree (or SynEdit) or TabMainTree; error dialog if none
+    function ActionControl(Sender: TObject; AllowSynEdit: Boolean): TWinControl;
+    // Query result behind a data, query or host grid, or nil
     function GridResult(Grid: TBaseVirtualTree): TDBQuery;
     property ActiveConnection: TDBConnection read GetActiveConnection;
     property ActiveDatabase: String read GetActiveDatabase;
@@ -1517,7 +1523,7 @@ uses
   About, data_sorting, column_selection, loaddata, editvar,
   copytable, csv_detector, exportgrid, usermanager, rolemanagerpg, rolemanagermssql, reformatter, connections, sqlhelp, updatecheck,
   insertfiles, texteditor, preferences, table_editor, view, routine_editor, trigger_editor, event_editor, grideditlinks,
-  selectdbobject, redis_newkey, redisclient, dbeaver_import_dlg
+  selectdbobject, redis_newkey, redisclient, dbeaver_import_dlg, URIParser
 {$IFDEF LCLQt6}
   , qt6, qtint, qtwidgets
 {$ENDIF}
@@ -3246,13 +3252,85 @@ end;
   Edit view
 }
 procedure TMainForm.actPrintListExecute(Sender: TObject);
-//var
-  //f: TForm;
+var
+  Control: TWinControl;
+  List: TLazVirtualStringTree;
+  Memo: TSynEdit;
+  Exporter: TSynExporterHTML;
+  Stream: TStringStream;
+  Col: TColumnIndex;
+  Node: PVirtualNode;
+  HTML, Style, Filename: String;
 begin
-  // Print contents of a list or grid
-  //f := TPrintlistForm.Create(Self);
-  //f.ShowModal;
-  //FreeAndNil(f);
+  // Print contents of a list, grid or editor: write it to a HTML file and let the web browser print it
+  Control := ActionControl(Sender, True);
+  if not Assigned(Control) then
+    Exit;
+
+  HTML := '<!DOCTYPE html>' + sLineBreak +
+    '<html><head><meta charset="utf-8">' + sLineBreak +
+    '<title>' + HTMLSpecialChars(PageControlMain.ActivePage.Caption) + '</title>' + sLineBreak +
+    '<style>' + sLineBreak +
+    'table { border-collapse:collapse; }' + sLineBreak +
+    'th, td { border:1px solid #888; padding:2px 6px; vertical-align:top; text-align:left; font:10pt sans-serif; white-space:pre-wrap; }' + sLineBreak +
+    'pre { font-size:10pt; white-space:pre-wrap; }' + sLineBreak +
+    '</style>' + sLineBreak +
+    '</head><body onload="window.print()">' + sLineBreak;
+
+  if Control is TSynEdit then begin
+    Memo := TSynEdit(Control);
+    if Assigned(Memo.Highlighter) then begin
+      // Highlighted text as <pre> fragment, with the highlighter's colors and font styles
+      Exporter := TSynExporterHTML.Create(nil);
+      Stream := TStringStream.Create('');
+      try
+        Exporter.Options := [heoFragmentOnly];
+        Exporter.Font.Name := Memo.Font.Name;
+        Exporter.Highlighter := Memo.Highlighter;
+        Exporter.ExportAll(Memo.Lines);
+        Exporter.SaveToStream(Stream);
+        HTML := HTML + Stream.DataString;
+      finally
+        Stream.Free;
+        Exporter.Free;
+      end;
+    end else
+      HTML := HTML + '<pre>' + HTMLSpecialChars(Memo.Text) + '</pre>';
+  end else begin
+    List := Control as TLazVirtualStringTree;
+    HTML := HTML + '<table><thead><tr>';
+    Col := List.Header.Columns.GetFirstVisibleColumn(True);
+    while Col > NoColumn do begin
+      HTML := HTML + '<th>' + HTMLSpecialChars(List.Header.Columns[Col].Text) + '</th>';
+      Col := List.Header.Columns.GetNextVisibleColumn(Col);
+    end;
+    HTML := HTML + '</tr></thead>' + sLineBreak + '<tbody>' + sLineBreak;
+    Node := List.GetFirstVisible;
+    while Assigned(Node) do begin
+      HTML := HTML + '<tr>';
+      Col := List.Header.Columns.GetFirstVisibleColumn(True);
+      while Col > NoColumn do begin
+        Style := '';
+        if List.Header.Columns[Col].Alignment = taRightJustify then
+          Style := 'text-align:right;';
+        // Indent tree levels in the first column
+        if (Col = List.Header.Columns.GetFirstVisibleColumn(True)) and (List.GetNodeLevel(Node) > 0) then
+          Style := Style + 'padding-left:' + IntToStr(List.GetNodeLevel(Node) * 20) + 'px;';
+        if Style <> '' then
+          Style := ' style="' + Style + '"';
+        HTML := HTML + '<td' + Style + '>' + HTMLSpecialChars(List.Text[Node, Col]) + '</td>';
+        Col := List.Header.Columns.GetNextVisibleColumn(Col);
+      end;
+      HTML := HTML + '</tr>' + sLineBreak;
+      Node := List.GetNextVisible(Node);
+    end;
+    HTML := HTML + '</tbody></table>';
+  end;
+  HTML := HTML + sLineBreak + '</body></html>' + sLineBreak;
+
+  Filename := GetTempDir + APPNAME + '-print.html';
+  SaveUnicodeFile(Filename, HTML, UTF8NoBOMEncoding);
+  OpenURL(FilenameToURI(Filename));
 end;
 
 
@@ -4444,7 +4522,7 @@ begin
     end;
   end;
 
-  if not FileHints.IsEmpty then begin
+  if FileHints.Count > 0 then begin
     if MainFormAfterCreateDone then
       MessageDialog(FileHints.Text, mtInformation, [mbOK])
     else begin
@@ -6230,7 +6308,7 @@ begin
           NewFiles[i] := ExtractFileName(NewFiles[i]);
         if OldFiles.IndexOf(NewFiles[i]) = -1 then begin
           OldFiles.Add(NewFiles[i]);
-          DbAlias := GetFileNameWithoutExtension(NewFiles[i]);
+          DbAlias := ExtractFileNameOnly(NewFiles[i]);
           Conn.Query('ATTACH DATABASE '+Conn.EscapeString(NewFiles[i])+' AS '+Conn.QuoteIdent(DbAlias));
         end;
       end;
@@ -6266,7 +6344,7 @@ begin
     Obj.Connection.Query('DETACH DATABASE '+Obj.Connection.QuoteIdent(Obj.Database));
     OldFiles := Explode(DELIM, Obj.Connection.Parameters.Hostname);
     for i:=0 to OldFiles.Count-1 do begin
-      DbAlias := GetFileNameWithoutExtension(OldFiles[i]);
+      DbAlias := ExtractFileNameOnly(OldFiles[i]);
       if DbAlias = Obj.Database then begin
         OldFiles.Delete(i);
         Break;
@@ -9142,7 +9220,7 @@ begin
     // Stop here
     if Act = actRemoveFilter then
       Break;
-    if not IsEmpty(Act.Hint) then
+    if Act.Hint <> '' then
       Act.Caption := StrEllipsis(Act.Hint, 100);
   end;
 
@@ -10094,47 +10172,32 @@ var
   TreeIsInsideUpdate: Boolean;
   i: Integer;
   match: Boolean;
-  tab: TTabSheet;
   VisibleCount: Cardinal;
   CellText: String;
   rx: TRegExprUmlauts;
   OldDataLocalNumberFormat: Boolean;
   OldImageIndex: Integer;
 begin
-  // Find the correct VirtualTree that shall be filtered
-  tab := PageControlMain.ActivePage;
-  if tab = tabHost then
-    tab := PageControlHost.ActivePage;
-  VT := nil;
-  if tab = tabDatabases then begin
-    VT := ListDatabases;
-    FFilterTextDatabases := editFilterVT.Text;
-  end else if tab = tabVariables then begin
-    VT := ListVariables;
-    FFilterTextVariables := editFilterVT.Text;
-  end else if tab = tabStatus then begin
-    VT := ListStatus;
-    FFilterTextStatus := editFilterVT.Text;
-  end else if tab = tabProcesslist then begin
-    VT := ListProcessList;
-    FFilterTextProcessList := editFilterVT.Text;
-  end else if tab = tabCommandStats then begin
-    VT := ListCommandStats;
-    FFilterTextCommandStats := editFilterVT.Text;
-  end else if tab = tabDatabase then begin
-    VT := ListTables;
-    FFilterTextDatabase := editFilterVT.Text;
-  end else if tab = tabEditor then begin
-    if ActiveObjectEditor is TfrmTableEditor then
-      VT := TfrmTableEditor(ActiveObjectEditor).listColumns;
-    FFilterTextEditor := editFilterVT.Text;
-  end else if tab = tabData then begin
-    VT := DataGrid;
-    FFilterTextData := editFilterVT.Text;
-  end else if QueryTabs.HasActiveTab and (QueryTabs.ActiveTab.ActiveResultTab <> nil) then begin
-    VT := ActiveGrid;
+  // Find the correct VirtualTree that shall be filtered, and remember the filter text per tab
+  VT := TabMainTree;
+  if VT = ListDatabases then
+    FFilterTextDatabases := editFilterVT.Text
+  else if VT = ListVariables then
+    FFilterTextVariables := editFilterVT.Text
+  else if VT = ListStatus then
+    FFilterTextStatus := editFilterVT.Text
+  else if VT = ListProcessList then
+    FFilterTextProcessList := editFilterVT.Text
+  else if VT = ListCommandStats then
+    FFilterTextCommandStats := editFilterVT.Text
+  else if VT = ListTables then
+    FFilterTextDatabase := editFilterVT.Text
+  else if PageControlMain.ActivePage = tabEditor then
+    FFilterTextEditor := editFilterVT.Text
+  else if VT = DataGrid then
+    FFilterTextData := editFilterVT.Text
+  else if Assigned(VT) then
     QueryTabs.ActiveTab.ActiveResultTab.FilterText := editFilterVT.Text;
-  end;
   if not Assigned(VT) then
     Exit;
   TreeIsInsideUpdate := tsUpdating in VT.TreeStates;
@@ -13133,8 +13196,6 @@ end;
 
 procedure TMainForm.actCopyGridNodesExecute(Sender: TObject);
 var
-  SenderControl: TComponent;
-  SenderName: String;
   Grid: TLazVirtualStringTree;
   Header, Body, Line, Data: String;
   Separator, Terminator: String;
@@ -13145,21 +13206,11 @@ var
 begin
   // Copy tree nodes as CSV, from any VirtualTree, not only from data or result grids
   // See issue #2083
-  SenderControl := PopupComponent(Sender);
-  if SenderControl=nil then
-    SenderControl := Screen.ActiveControl;
-
-  if not (SenderControl is TLazVirtualStringTree) then begin
-    if SenderControl=nil then
-      SenderName := 'nil'
-    else
-      SenderName := SenderControl.Name;
-    ErrorDialog(f_('No listing or tree focused. ActiveControl is %s', [SenderName]));
+  Grid := ActionControl(Sender, False) as TLazVirtualStringTree;
+  if not Assigned(Grid) then
     Exit;
-  end;
 
   Screen.Cursor := crHourGlass;
-  Grid := TLazVirtualStringTree(SenderControl);
   // Grid.CopyToClipboard; // Does nothing (?)
 
   Separator := #9;
@@ -14386,6 +14437,69 @@ begin
     Result := DataGrid
   else if (QueryTabs.ActiveTab <> nil) and (QueryTabs.ActiveTab.ActiveResultTab <> nil) then
     Result := QueryTabs.ActiveTab.ActiveResultTab.Grid;
+end;
+
+
+function TMainForm.TabMainTree: TLazVirtualStringTree;
+var
+  Tab: TTabSheet;
+begin
+  // Return the main list or grid of the current tab, which is also the one editFilterVT applies to
+  Result := nil;
+  Tab := PageControlMain.ActivePage;
+  if Tab = tabHost then
+    Tab := PageControlHost.ActivePage;
+  if Tab = tabDatabases then
+    Result := ListDatabases
+  else if Tab = tabVariables then
+    Result := ListVariables
+  else if Tab = tabStatus then
+    Result := ListStatus
+  else if Tab = tabProcesslist then
+    Result := ListProcessList
+  else if Tab = tabCommandStats then
+    Result := ListCommandStats
+  else if Tab = tabDatabase then
+    Result := ListTables
+  else if Tab = tabEditor then begin
+    if ActiveObjectEditor is TfrmTableEditor then
+      Result := TfrmTableEditor(ActiveObjectEditor).listColumns;
+  end else if Tab = tabData then
+    Result := DataGrid
+  else if QueryTabs.HasActiveTab and (QueryTabs.ActiveTab.ActiveResultTab <> nil) then
+    Result := QueryTabs.ActiveTab.ActiveResultTab.Grid;
+end;
+
+
+function TMainForm.ActionControl(Sender: TObject; AllowSynEdit: Boolean): TWinControl;
+var
+  Control: TComponent;
+
+  function Usable(C: TComponent): Boolean;
+  begin
+    Result := (C is TLazVirtualStringTree) or (AllowSynEdit and (C is TSynEdit));
+  end;
+
+begin
+  // Return the list, tree or editor an action like copy or print refers to: the one with the context menu,
+  // the focused one, or the main list of the current tab. Shows an error if there is none.
+  Control := PopupComponent(Sender);
+  if not Usable(Control) then begin
+    // Also find the tree when one of its inplace editors is focused
+    Control := Screen.ActiveControl;
+    while Assigned(Control) and not Usable(Control) do
+      Control := TControl(Control).Parent;
+  end;
+  if Usable(Control) then
+    Result := TWinControl(Control)
+  else
+    Result := TabMainTree;
+  if not Assigned(Result) then begin
+    if Assigned(Screen.ActiveControl) then
+      ErrorDialog(f_('No listing or tree focused. ActiveControl is %s', [Screen.ActiveControl.Name]))
+    else
+      ErrorDialog(f_('No listing or tree focused. ActiveControl is %s', ['nil']));
+  end;
 end;
 
 

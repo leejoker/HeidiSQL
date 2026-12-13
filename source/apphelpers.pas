@@ -450,8 +450,6 @@ type
   function StringListCompareAnythingDesc(List: TStringList; Index1, Index2: Integer): Integer;
   function StringListCompareByValue(List: TStringList; Index1, Index2: Integer): Integer;
   function StringListCompareByLength(List: TStringList; Index1, Index2: Integer): Integer;
-  function IsEmpty(Str: String): Boolean;
-  function IsNotEmpty(Str: String): Boolean;
   function IfEmpty(Str: String; WhenEmpty: String): String;
   function MessageDialog(const Msg: string; DlgType: TMsgDlgType; Buttons: TMsgDlgButtons): Integer; overload;
   function MessageDialog(const Title, Msg: string; DlgType: TMsgDlgType; Buttons: TMsgDlgButtons; KeepAskingSetting: TAppSettingIndex=asUnused; FooterText: String=''): Integer; overload;
@@ -479,7 +477,6 @@ type
   function UserAgent(OwnerComponent: TComponent): String;
   function CodeIndent(Steps: Integer=1): String;
   function EscapeHotkeyPrefix(Text: String): String;
-  function GetFileNameWithoutExtension(Filename: String): String;
   function GetCommandLine: String;
   // This returns a stable, lowercase name "heidisql", used for configuration files and translations
   function GetApplicationName: String;
@@ -2426,19 +2423,6 @@ begin
 end;
 
 
-// Return modification date/time from passed file name
-function IsEmpty(Str: String): Boolean;
-begin
-  // Alternative version of "Str = ''"
-  Result := Str = '';
-end;
-
-function IsNotEmpty(Str: String): Boolean;
-begin
-  // Alternative version of "Str <> ''"
-  Result := Str <> '';
-end;
-
 function IfEmpty(Str: String; WhenEmpty: String): String;
 begin
   if Str.IsEmpty then
@@ -3459,16 +3443,6 @@ function EscapeHotkeyPrefix(Text: String): String;
 begin
   // Issue #1992: Escape ampersand in caption of menus and tabs, preventing underlined hotkey generation
   Result := StringReplace(Text, Menus.cHotkeyPrefix, Menus.cHotkeyPrefix + Menus.cHotkeyPrefix, [rfReplaceAll]);
-end;
-
-function GetFileNameWithoutExtension(Filename: String): String;
-var
-  LastDotPos: Integer;
-begin
-  Result := ExtractFileName(Filename);
-  LastDotPos := Result.LastIndexOf('.');
-  if LastDotPos > -1 then
-    Result := Result.Substring(0, LastDotPos);
 end;
 
 function GetCommandLine: String;

@@ -59,6 +59,8 @@ type
     Findorreplaceagain1: TMenuItem;
     Replacetext1: TMenuItem;
     N1: TMenuItem;
+    N2: TMenuItem;
+    menuPrint: TMenuItem;
     ToolButton1: TToolButton;
     btnCustomizeHighlighter: TToolButton;
     btnImages: TToolButton;
@@ -281,9 +283,11 @@ begin
   end;
   if Assigned(Detected) then
     SelectLineBreaks(Detected);
-  if (Length(text) > SIZE_KB*10) then begin
-    MainForm.LogSQL(_('Auto-disabling wordwrap for large text'));
+  if (Length(text) > SIZE_MB) then begin
+    MainForm.LogSQL(_('Auto-disabling wordwrap and syntax highlighter for large text'));
     btnWrap.Enabled := False;
+    comboHighlighter.Enabled := False;
+    btnCustomizeHighlighter.Enabled := False;
   end else begin
     btnWrap.Enabled := True;
     comboHighlighter.Enabled := True;

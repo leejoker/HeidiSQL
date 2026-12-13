@@ -158,7 +158,7 @@ type
 
 implementation
 
-uses main, apphelpers, dbconnection;
+uses LazFileUtils, main, apphelpers, dbconnection;
 
 {$R *.lfm}
 
@@ -346,7 +346,7 @@ begin
   // Be careful about triggering editFilename.OnChange event, as we may have come here from that event!
   if radioOutputFile.Checked then begin
     Filename := ExtractFilePath(editFilename.Text) +
-      GetFileNameWithoutExtension(editFilename.Text) +
+      ExtractFileNameOnly(editFilename.Text) +
       '.' + FormatToFileExtension[ExportFormat];
     if CompareText(Filename, editFilename.Text) <> 0 then
       editFilename.Text := Filename;
@@ -395,7 +395,7 @@ begin
   Dialog := TExtFileSaveDialog.Create(Self);
   Filename := GetOutputFilename(editFilename.Text, MainForm.ActiveDbObj);
   Dialog.InitialDir := ExtractFilePath(Filename);
-  Dialog.FileName := GetFileNameWithoutExtension(Filename);
+  Dialog.FileName := ExtractFileNameOnly(Filename);
   for ef:=Low(TGridExportFormat) to High(TGridExportFormat) do
     Dialog.AddFileType('*.'+FormatToFileExtension[ef], FormatToDescription[ef]);
   Dialog.AddFileType('*.*', _('All files'));
@@ -612,6 +612,12 @@ begin
   if (SubFormat = efExcel) and (DataType.Category = dtcTemporal) then begin
     Result := ReplaceRegExpr('\.(\d+)$', Result, '');
   end;
+  // Neutralize spreadsheet formulas in text values (CWE-1236). Delimited text stays unchanged for re-imports.
+  if (SubFormat = efExcel)
+    and (not (DataType.Category in [dtcInteger, dtcReal]))
+    and (not Result.IsEmpty)
+    and CharInSet(Result[1], ['=', '+', '-', '@', #9, #13]) then
+    Result := '''' + Result;
 end;
 
 
