@@ -12,7 +12,6 @@ BINQT5 := ./out/qt5/heidisql
 BINQT6 := ./out/qt6/heidisql
 BINQT6ARM := ./out/qt6arm/heidisql
 BINMACOS := ./out/macos/heidisql
-PEFLAGS := ./extra/peflags/peflags.exe
 
 # Wine + Inno Setup (for building the Windows installer on Linux/macOS via Wine)
 WINEPREFIX_DIR ?= /data/wine-data/wine-heidisql
@@ -55,8 +54,6 @@ build-win64:
 	bash ./lazbuild-with-buildnr.sh lazbuild $(OPTS) $(LPI)
 	@mkdir -p ./out/win64
 	@mv -v "$(BIN).exe" "$(BINWIN64)"
-	@"$(PEFLAGS)" "$(BINWIN64)" --set --all
-	@"$(PEFLAGS)" "$(BINWIN64)" --check
 
 run-win64:
 	@echo "Not implemented yet."
