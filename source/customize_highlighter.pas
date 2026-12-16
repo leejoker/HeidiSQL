@@ -34,7 +34,8 @@ type
   private
     { Private-Deklarationen }
     FHighlighter: TSynCustomHighlighter;
-    FAttr: THeidiSynHighlighterAttributes;
+    FAttr: TSynAttri;
+
     FOnChange: TNotifyEvent;
     procedure SetFriendlyLanguageName(FriendlyLanguageName: String);
     function GetFriendlyLanguageName: String;
@@ -96,7 +97,7 @@ begin
     Exit;
   FHighlighter.LoadFromFile(AppSettings.DirnameHighlighters + FHighlighter.GetLanguageName + '.ini');
   for i:=0 to FHighlighter.AttrCount-1 do begin
-    listboxAttributes.Items.Add(FHighlighter.Attribute[i].Name);
+    listboxAttributes.Items.Add(SynAttr(FHighlighter, i).Name);
   end;
 end;
 
@@ -159,8 +160,8 @@ begin
   FAttr := nil;
   if listboxAttributes.ItemIndex > -1 then begin
     for i:=0 to FHighlighter.AttrCount-1 do begin
-      if listboxAttributes.Items[listboxAttributes.ItemIndex] = FHighlighter.Attribute[i].Name then begin
-        FAttr := FHighlighter.Attribute[i];
+      if listboxAttributes.Items[listboxAttributes.ItemIndex] = SynAttr(FHighlighter, i).Name then begin
+        FAttr := SynAttr(FHighlighter, i);
       end;
     end;
   end;

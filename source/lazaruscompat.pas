@@ -17,7 +17,20 @@ uses
   , Forms, LMessages, LResources
   {$ENDIF};
 
+
 type
+
+  // Lazarus 5 (fixes_5) retyped TSynCustomHighlighter.Attribute[] and
+  // TSynEdit.GetHighlighterAttriAtRowCol(Ex) to the base class
+  // TLazEditTextAttribute, while TSynHighlighterAttributes became an alias of
+  // TLazEditHighlighterAttributes (a descendant of it). Alias the type our code
+  // uses for attribute variables and var-parameters accordingly: the base type
+  // accepts values of the base as well as of the descendant class, so no hard
+  // downcast is needed anywhere.
+  THeidiSynHighlighterAttributes = TLazEditTextAttribute;
+
+  // Highlighter attribute class used throughout the app.
+  TSynAttri = THeidiSynHighlighterAttributes;
 
   // VirtualTreeView fixes for Linux Qt.
   THeidiVirtualStringTree = class(TLazVirtualStringTree)
@@ -58,17 +71,14 @@ type
 
   TProgressBarState = (pbsNormal, pbsError, pbsPaused);
 
-  // Lazarus 5 (fixes_5) retyped TSynCustomHighlighter.Attribute[] to the base
-  // TLazEditTextAttribute, while TSynHighlighterAttributes became an alias of
-  // TLazEditHighlighterAttributes (a descendant of it). Alias the type our code
-  // uses for attribute variables and var-parameters accordingly.
-  THeidiSynHighlighterAttributes = TLazEditTextAttribute;
-
   // Add methods which exist in Delphi but not in Lazarus
   TSynEditHelper = class helper for TSynEdit
     public
       function GetTextLen: Integer;
       function HasText: Boolean;
+      // Lazarus 5 returns the base class TLazEditTextAttribute here
+      function GetAttriAtRowCol(XY: TPoint; out Token: string; out Attri: TSynAttri): Boolean;
+      function GetAttriAtRowColEx(XY: TPoint; out Token: string; out TokenType, Start: Integer; out Attri: TSynAttri): Boolean;
   end;
   TSynHighlighterAttributesHelper = class helper for THeidiSynHighlighterAttributes
     private
@@ -97,13 +107,23 @@ type
   end;
 
 function CreateVirtualStringTree(AOwner: TComponent): TLazVirtualStringTree;
+// Attribute[] returns the base class TLazEditTextAttribute in Lazarus 5
+function SynAttr(Highlighter: TSynCustomHighlighter; Index: Integer): TSynAttri;
 
 
 implementation
 
-{$IFDEF HEIDI_LINUX_QT}
 uses
-  Math, LazUTF8;
+  Math
+  {$IFDEF HEIDI_LINUX_QT}
+  , LazUTF8
+  {$ENDIF};
+
+type
+  // Out parameter type of TSynEdit.GetHighlighterAttriAtRowCol(Ex)
+  TSynAttriOut = TLazEditTextAttribute;
+
+{$IFDEF HEIDI_LINUX_QT}
 
 procedure THeidiLRSObjectReader.BeginComponent(var Flags: TFilerFlags;
   var AChildPos: Integer; var CompClassName, CompName: String);
@@ -380,6 +400,27 @@ function TSynEditHelper.HasText: Boolean;
 begin
   // Introduced because GetTextLen seems to be unreliable, probably due to the lack of Trim()
   Result := not Trim(Text).IsEmpty;
+end;
+
+function TSynEditHelper.GetAttriAtRowCol(XY: TPoint; out Token: string; out Attri: TSynAttri): Boolean;
+var
+  A: TSynAttriOut;
+begin
+  Result := GetHighlighterAttriAtRowCol(XY, Token, A);
+  Attri := TSynAttri(A);
+end;
+
+function TSynEditHelper.GetAttriAtRowColEx(XY: TPoint; out Token: string; out TokenType, Start: Integer; out Attri: TSynAttri): Boolean;
+var
+  A: TSynAttriOut;
+begin
+  Result := GetHighlighterAttriAtRowColEx(XY, Token, TokenType, Start, A);
+  Attri := TSynAttri(A);
+end;
+
+function SynAttr(Highlighter: TSynCustomHighlighter; Index: Integer): TSynAttri;
+begin
+  Result := TSynAttri(Highlighter.Attribute[Index]);
 end;
 
 procedure TSynHighlighterAttributesHelper.AssignColorAndStyle(Source: THeidiSynHighlighterAttributes);
