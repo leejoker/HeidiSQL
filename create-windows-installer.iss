@@ -92,6 +92,42 @@ Source: "extra\ini\functions-*.ini"; DestDir: "{app}"; Flags: ignoreversion
 ; Translation files
 Source: "extra\locale\*.mo"; DestDir: "{app}\locale"; Flags: ignoreversion
 
+[InstallDelete]
+; Outdated OpenSSL libraries from older installations, see issue #2681
+Type: files; Name: "{app}\libeay32.dll"
+Type: files; Name: "{app}\ssleay32.dll"
+Type: files; Name: "{app}\libcrypto-1_1-x64.dll"
+Type: files; Name: "{app}\libssl-1_1-x64.dll"
+; Obsolete MariaDB plugins: npipe is built into libmariadb, the others are server plugins or no plugin at all
+Type: files; Name: "{app}\plugins\pvio_npipe.dll"
+Type: files; Name: "{app}\plugins\auth_ed25519.dll"
+Type: files; Name: "{app}\plugins\auth_gssapi.dll"
+Type: files; Name: "{app}\plugins\auth_named_pipe.dll"
+Type: files; Name: "{app}\plugins\authentication_windows_client.dll"
+; Merged into functions-mysql.ini
+Type: files; Name: "{app}\functions-mysql8.ini"
+; Files from older v12 installations, no longer shipped or renamed
+Type: files; Name: "{app}\sqlite3mc.dll"
+Type: files; Name: "{app}\fbclient.dll"
+Type: files; Name: "{app}\fbclient-4.0.dll"
+Type: files; Name: "{app}\gds32.dll"
+Type: files; Name: "{app}\gds32-14.1.dll"
+Type: files; Name: "{app}\ibclient64.dll"
+Type: files; Name: "{app}\libpq.dll"
+Type: files; Name: "{app}\libpq-10.dll"
+Type: files; Name: "{app}\libpq-12.dll"
+Type: files; Name: "{app}\libintl.dll"
+Type: files; Name: "{app}\libintl-8.dll"
+Type: files; Name: "{app}\libcrypto-1_1.dll"
+Type: files; Name: "{app}\libssl-1_1.dll"
+Type: files; Name: "{app}\libeay32.exe"
+Type: files; Name: "{app}\ssleay32.exe"
+Type: files; Name: "{app}\VC_redist.x64.exe"
+Type: files; Name: "{app}\VC_redist.x86.exe"
+Type: files; Name: "{app}\heidisql.exe.manifest"
+Type: files; Name: "{app}\gpl.txt"
+Type: files; Name: "{app}\readme.txt"
+Type: files; Name: "{app}\function.txt"
 
 [Icons]
 Name: "{group}\{#ProgName}"; Filename: "{app}\{#ProgExeName}"
